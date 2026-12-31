@@ -94,7 +94,10 @@ $("file").onchange = () => {
   if (!f) return;
   lastFile = f;
   video.src = URL.createObjectURL(f);
-  video.onloadeddata = () => run();
+  video.onloadeddata = () => {
+    setStatus(`Clip cargado (${video.duration.toFixed(1)}s). Pulsa "Procesar".`);
+    const b = $("again"); b.disabled = false; b.textContent = "Procesar";
+  };
 };
 $("again").onclick = () => { if (lastFile) run(); };
 
@@ -139,13 +142,23 @@ function plot(raw) {
 }
 
 async function run() {
+  if (!pose) { setStatus("El modelo aún no está listo, espera un momento."); return; }
+  if (!("requestVideoFrameCallback" in HTMLVideoElement.prototype)) {
+    setStatus("Tu navegador no soporta requestVideoFrameCallback (usa Chrome)."); return;
+  }
   $("again").disabled = true;
-  setStatus(`Procesando… (delegate: ${delegate})`);
   const times = [], wristY = [];
   let frames = 0;
-  const t0 = performance.now();
   video.pause(); video.currentTime = 0;
-  try { await video.play(); } catch (e) {}
+  video.playbackRate = 2;
+  try {
+    await video.play();
+  } catch (e) {
+    setStatus(`No se pudo reproducir el vídeo (${e.message}). Pulsa "Procesar" otra vez.`);
+    $("again").disabled = false;
+    return;
+  }
+  const t0 = performance.now();
   await new Promise(resolve => {
     const onFrame = (now, meta) => {
       const ts = (meta.mediaTime || video.currentTime) * 1000;
@@ -156,6 +169,8 @@ async function run() {
       frames++;
       const lm = res && res.landmarks && res.landmarks[0];
       wristY.push(lm ? (lm[15].y + lm[16].y) / 2 : null);
+      if (frames % 5 === 0)
+        setStatus(`Procesando… ${frames} frames (${video.currentTime.toFixed(1)}/${(video.duration || 0).toFixed(1)}s)`);
       if (!video.ended) video.requestVideoFrameCallback(onFrame);
       else resolve();
     };
@@ -180,7 +195,7 @@ async function run() {
   $("log").querySelector("tbody").prepend(tr);
 
   setStatus(`Listo (delegate: ${delegate}). ${frames} frames, ${avg.toFixed(1)} ms/frame.`);
-  $("again").disabled = false;
+  const b = $("again"); b.disabled = false; b.textContent = "Procesar de nuevo";
 }
 </script>
 </body>
