@@ -74,7 +74,7 @@ async function init() {
       modelAssetPath: "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
       delegate: "GPU"
     },
-    runningMode: "VIDEO",
+    runningMode: "IMAGE",
     numPoses: 1
   };
   try {
@@ -148,7 +148,7 @@ async function run() {
   }
   $("again").disabled = true;
   const times = [], wristY = [];
-  let frames = 0;
+  let frames = 0, detected = 0, errFrames = 0, firstErr = null;
   video.pause(); video.currentTime = 0;
   video.playbackRate = 2;
   try {
@@ -166,31 +166,34 @@ async function run() {
       if (!done && performance.now() - lastTick > 1500) finish(); // sin frames nuevos → terminó
     }, 500);
     video.addEventListener("ended", finish, { once: true });
-    const onFrame = (now, meta) => {
+    const onFrame = () => {
       lastTick = performance.now();
-      const ts = (meta.mediaTime || video.currentTime) * 1000;
-      const ti = performance.now();
-      let res;
-      try { res = pose.detectForVideo(video, ts); } catch (e) { res = null; }
-      times.push(performance.now() - ti);
       frames++;
-      const lm = res && res.landmarks && res.landmarks[0];
-      wristY.push(lm ? (lm[15].y + lm[16].y) / 2 : null);
-      if (frames % 5 === 0)
-        setStatus(`Procesando… ${frames} frames (${video.currentTime.toFixed(1)}/${(video.duration || 0).toFixed(1)}s)`);
+      const ti = performance.now();
+      try {
+        const res = pose.detect(video);
+        times.push(performance.now() - ti);
+        const lm = res && res.landmarks && res.landmarks[0];
+        if (lm) { detected++; wristY.push((lm[15].y + lm[16].y) / 2); }
+        else wristY.push(null);
+      } catch (e) {
+        errFrames++; if (!firstErr) firstErr = e.message;
+        wristY.push(null);
+      }
+      if (frames % 5 === 0) setStatus(`Procesando… ${frames} frames, ${detected} con pose`);
       if (!video.ended && !done) video.requestVideoFrameCallback(onFrame);
       else finish();
     };
     video.requestVideoFrameCallback(onFrame);
   });
   const wall = performance.now() - t0;
-  const avg = times.reduce((a, b) => a + b, 0) / (times.length || 1);
+  const avg = times.length ? times.reduce((a, b) => a + b, 0) / times.length : 0;
+  const fps = avg ? 1000 / avg : 0;
   const reps = countReps(wristY);
-  const fps = 1000 / avg;
 
   $("m-wall").innerHTML = (wall / 1000).toFixed(1) + " <small>s</small>";
   $("m-dur").innerHTML = video.duration.toFixed(1) + " <small>s</small>";
-  $("m-frames").textContent = frames;
+  $("m-frames").textContent = `${frames} / ${detected} pose`;
   $("m-ms").innerHTML = avg.toFixed(1) + " <small>ms</small>";
   $("m-fps").innerHTML = fps.toFixed(0) + " <small>fps</small>";
   $("m-reps").textContent = reps;
@@ -201,7 +204,10 @@ async function run() {
   tr.innerHTML = `<td>${runN}</td><td>${(wall/1000).toFixed(1)}s</td><td>${avg.toFixed(1)}</td><td>${fps.toFixed(0)}</td><td>${reps}</td>`;
   $("log").querySelector("tbody").prepend(tr);
 
-  setStatus(`Listo (delegate: ${delegate}). ${frames} frames, ${avg.toFixed(1)} ms/frame.`);
+  let msg;
+  if (detected === 0) msg = `⚠ 0 frames con pose${firstErr ? " — error: " + firstErr : " — revisa que se vea la persona en el clip."}`;
+  else msg = `Listo (${delegate}). ${detected}/${frames} con pose, ${avg.toFixed(1)} ms/frame${errFrames ? ", " + errFrames + " con error" : ""}.`;
+  setStatus(msg);
   const b = $("again"); b.disabled = false; b.textContent = "Procesar de nuevo";
 }
 </script>
