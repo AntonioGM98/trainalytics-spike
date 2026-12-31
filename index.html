@@ -160,7 +160,14 @@ async function run() {
   }
   const t0 = performance.now();
   await new Promise(resolve => {
+    let done = false, lastTick = performance.now();
+    const finish = () => { if (done) return; done = true; clearInterval(watch); resolve(); };
+    const watch = setInterval(() => {
+      if (!done && performance.now() - lastTick > 1500) finish(); // sin frames nuevos → terminó
+    }, 500);
+    video.addEventListener("ended", finish, { once: true });
     const onFrame = (now, meta) => {
+      lastTick = performance.now();
       const ts = (meta.mediaTime || video.currentTime) * 1000;
       const ti = performance.now();
       let res;
@@ -171,8 +178,8 @@ async function run() {
       wristY.push(lm ? (lm[15].y + lm[16].y) / 2 : null);
       if (frames % 5 === 0)
         setStatus(`Procesando… ${frames} frames (${video.currentTime.toFixed(1)}/${(video.duration || 0).toFixed(1)}s)`);
-      if (!video.ended) video.requestVideoFrameCallback(onFrame);
-      else resolve();
+      if (!video.ended && !done) video.requestVideoFrameCallback(onFrame);
+      else finish();
     };
     video.requestVideoFrameCallback(onFrame);
   });
